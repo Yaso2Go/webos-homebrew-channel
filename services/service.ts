@@ -829,9 +829,10 @@ function runService(): void {
       if (!runningAsRoot) {
         return { message: 'Not running as root.', returnValue: true };
       }
-      if (await exists('/tmp/webosbrew_startup')) {
-        return { message: 'Startup script already executed.', returnValue: true };
-      }
+      // startup.sh may already have run this boot through another path (e.g. a
+      // root exploit running the bundled copy). Still install it and register
+      // the boot activity below, otherwise persistence is never set up.
+      const alreadyExecuted = await exists('/tmp/webosbrew_startup');
       // Copy startup.sh if doesn't exist
       if (!(await exists('/var/lib/webosbrew/startup.sh'))) {
         try {
@@ -844,16 +845,18 @@ function runService(): void {
       // Make startup.sh executable
       await asyncChmod('/var/lib/webosbrew/startup.sh', 0o755);
 
-      child_process.spawn('/bin/sh', ['-c', '/var/lib/webosbrew/startup.sh'], {
-        cwd: '/home/root',
-        env: {
-          LD_PRELOAD: '',
-          SKIP_ELEVATION: 'true',
-          SERVICE_DIR: __dirname,
-        },
-        detached: true,
-        stdio: ['ignore', 'ignore', 'ignore'],
-      });
+      if (!alreadyExecuted) {
+        child_process.spawn('/bin/sh', ['-c', '/var/lib/webosbrew/startup.sh'], {
+          cwd: '/home/root',
+          env: {
+            LD_PRELOAD: '',
+            SKIP_ELEVATION: 'true',
+            SERVICE_DIR: __dirname,
+          },
+          detached: true,
+          stdio: ['ignore', 'ignore', 'ignore'],
+        });
+      }
 
       // frontend calls /autostart on launch
       if (!calledByActivityManager) {
@@ -864,6 +867,9 @@ function runService(): void {
         }
       }
 
+      if (alreadyExecuted) {
+        return { message: 'Startup script already executed.', returnValue: true };
+      }
       return { returnValue: true };
     }),
   );
